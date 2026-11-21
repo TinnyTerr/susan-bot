@@ -24,6 +24,102 @@ export interface StoredFile {
   rawUrl: string;
 }
 
+export interface ChunkedInitResult {
+  upload_id: string;
+  chunk_size: number;
+  num_chunks: number;
+  total: number;
+  protocol?: number;
+  chunk_min?: number;
+  chunk_max?: number;
+}
+
+export async function initChunkedUpload(filename: string, type: string, totalSize: number): Promise<ChunkedInitResult> {
+  const res = await fetch(`${config.web.filesBase}/api/files/upload/init`, {
+    method: "POST",
+    headers: { ...filesHeaders(), "content-type": "application/json" },
+    body: JSON.stringify({
+      original_filename: filename,
+      content_type: type,
+      total_size: totalSize,
+      encryption_mode: "none",
+      chunk_protocol: 2,
+      ...(config.web.filesDirectoryId ? { directory_id: config.web.filesDirectoryId } : {}),
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as Partial<ChunkedInitResult> & { detail?: string };
+  if (!res.ok || typeof json.upload_id !== "string") {
+    throw new Error(`files chunked init failed: ${res.status} ${json.detail ?? ""}`.trim());
+  }
+  return json as ChunkedInitResult;
+}
+
+export async function uploadChunkToFiles(
+  uploadId: string,
+  offset: number,
+  length: number,
+  body: ReadableStream<Uint8Array> | Uint8Array,
+): Promise<Response> {
+  const qs = new URLSearchParams({
+    upload_id: uploadId,
+    offset: String(offset),
+    length: String(length),
+  });
+  return fetch(`${config.web.filesBase}/api/files/upload/chunk?${qs}`, {
+    method: "POST",
+    headers: {
+      ...filesHeaders(),
+      "content-type": "application/octet-stream",
+      "content-length": String(length),
+    },
+    body,
+    signal: AbortSignal.timeout(120_000),
+  });
+}
+
+export type FinalizeChunkedResult =
+  | { status: "finalizing"; retry_after_ms: number }
+  | { status: "done"; file: StoredFile };
+
+export async function finalizeChunkedUpload(uploadId: string): Promise<FinalizeChunkedResult> {
+  const res = await fetch(`${config.web.filesBase}/api/files/upload/finalize`, {
+    method: "POST",
+    headers: { ...filesHeaders(), "content-type": "application/json" },
+    body: JSON.stringify({ upload_id: uploadId }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    status?: string;
+    retry_after_ms?: number;
+    file_id?: number;
+    id?: number;
+    raw_url?: string;
+    detail?: unknown;
+  };
+  if (res.status === 202 || json.status === "finalizing") {
+    return { status: "finalizing", retry_after_ms: typeof json.retry_after_ms === "number" ? json.retry_after_ms : 3000 };
+  }
+  if (res.status === 409 && typeof json.detail === "string" && json.detail.includes("busy")) {
+    return { status: "finalizing", retry_after_ms: 1500 };
+  }
+  const id = typeof json.file_id === "number" ? json.file_id : json.id;
+  if (!res.ok || typeof id !== "number" || typeof json.raw_url !== "string") {
+    const detail = typeof json.detail === "string" ? json.detail : JSON.stringify(json.detail ?? "");
+    throw new Error(`files chunked finalize failed: ${res.status} ${detail}`.trim());
+  }
+  return { status: "done", file: { id, rawUrl: json.raw_url } };
+}
+
+export async function abortChunkedUpload(uploadId: string): Promise<void> {
+  const qs = new URLSearchParams({ upload_id: uploadId });
+  await fetch(`${config.web.filesBase}/api/files/upload?${qs}`, {
+    method: "DELETE",
+    headers: filesHeaders(),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => {});
+}
+
 export async function uploadToFiles(bytes: Uint8Array, filename: string, type: string): Promise<StoredFile> {
   const form = new FormData();
   form.append("file", new Blob([bytes], { type }), filename);

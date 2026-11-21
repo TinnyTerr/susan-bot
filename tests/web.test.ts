@@ -8,7 +8,17 @@ import { createUpload, getUploaderStatus, reviewUpload, setUploaderStatus } from
 import { linkContent } from "../src/commands/cat";
 import { authorizeUrl } from "../src/web/oauth";
 import { escapeHtml } from "../src/web/pages";
-import { extensionOf, looksLikeMedia, uploadName } from "../src/web/upload";
+import {
+  cancelChunkedUpload,
+  chunkSessions,
+  completeChunkedUpload,
+  extensionOf,
+  looksLikeMedia,
+  peekStreamHead,
+  proxyUploadChunk,
+  startChunkedUpload,
+  uploadName,
+} from "../src/web/upload";
 
 const mediaDir = mkdtempSync(join(tmpdir(), "cats-"));
 (config.cats as { mediaDir: string }).mediaDir = mediaDir;
@@ -110,5 +120,169 @@ describe("web upload helpers", () => {
     expect(u.searchParams.get("scope")).toBe("identify");
     expect(u.searchParams.get("state")).toBe("st");
     expect(u.searchParams.get("redirect_uri")).toBe("https://cats.example/callback");
+  });
+
+  test("peekStreamHead inspects first bytes without losing stream payload", async () => {
+    const first = new Uint8Array([0x89, 0x50]);
+    const second = new Uint8Array([0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const input = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(first);
+        c.enqueue(second);
+        c.close();
+      },
+    });
+    const { head, stream } = await peekStreamHead(input, 4);
+    expect(Array.from(head)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    const full = new Uint8Array(await new Response(stream).arrayBuffer());
+    expect(Array.from(full)).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  });
+});
+
+describe("chunked upload proxy", () => {
+  test("proxies init, chunk stream with magic-byte check, and finalize with API key", async () => {
+    const receivedChunks: { offset: number; length: number; bytes: Uint8Array; auth: string | null }[] = [];
+    let aborted = false;
+    let finalizeCalls = 0;
+
+    const fakeCdn = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const auth = req.headers.get("authorization");
+        if (url.pathname === "/api/files/upload/init") {
+          const body = (await req.json()) as { total_size: number; chunk_protocol: number };
+          expect(auth).toBe("Bearer test-secret-key");
+          expect(body.chunk_protocol).toBe(2);
+          return Response.json({
+            upload_id: `tok-${Date.now()}-${Math.random()}`,
+            chunk_size: 1024,
+            num_chunks: 1,
+            total: body.total_size,
+            protocol: 2,
+            chunk_min: 4,
+            chunk_max: 4096,
+          });
+        }
+        if (url.pathname === "/api/files/upload/chunk") {
+          const offset = Number(url.searchParams.get("offset"));
+          const length = Number(url.searchParams.get("length"));
+          const bytes = new Uint8Array(await req.arrayBuffer());
+          receivedChunks.push({ offset, length, bytes, auth });
+          return Response.json({ offset, length });
+        }
+        if (url.pathname === "/api/files/upload/finalize") {
+          finalizeCalls++;
+          if (finalizeCalls === 1) {
+            return Response.json({ status: "finalizing", retry_after_ms: 10 }, { status: 202 });
+          }
+          return Response.json({ file_id: 77, raw_url: "https://cdn.example/file/abc/raw" });
+        }
+        if (url.pathname === "/api/files/upload" && req.method === "DELETE") {
+          aborted = true;
+          return Response.json({ status: "aborted" });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const prevBase = config.web.filesBase;
+    const prevKey = config.web.filesApiKey;
+    (config.web as { filesBase: string; filesApiKey: string }).filesBase = `http://127.0.0.1:${fakeCdn.port}`;
+    (config.web as { filesBase: string; filesApiKey: string }).filesApiKey = "test-secret-key";
+
+    try {
+      setUploaderStatus("555", "allowed", "1");
+      const uploader = { id: "555", displayName: "tester", trusted: true };
+
+      // 1. Rejects unsupported extension or oversized file before hitting CDN
+      const badExt = await startChunkedUpload({ cat: "susan", filename: "bad.exe", typedName: "", size: 100, uploader });
+      expect(badExt.ok).toBe(false);
+
+      // 2. Valid init
+      const payload = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
+      const started = await startChunkedUpload({
+        cat: "susan",
+        filename: "kitty.png",
+        typedName: "Chunky Kitty",
+        size: payload.byteLength,
+        uploader,
+      });
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      const uploadId = started.init.upload_id;
+
+      // 3. Another user cannot push chunks to this upload_id
+      const wrongUserRes = await proxyUploadChunk(
+        uploadId,
+        "999",
+        0,
+        4,
+        new Blob([payload.subarray(0, 4)]).stream(),
+      );
+      expect(wrongUserRes.status).toBe(403);
+
+      // 4. Cannot finalize before chunk 0 is verified
+      const earlyFin = await completeChunkedUpload(uploadId, "555");
+      expect(earlyFin.status).toBe(409);
+
+      // 5. Stream chunk 0 and chunk 1
+      const c0 = await proxyUploadChunk(uploadId, "555", 0, 6, new Blob([payload.subarray(0, 6)]).stream());
+      expect(c0.status).toBe(200);
+      const c1 = await proxyUploadChunk(uploadId, "555", 6, 6, new Blob([payload.subarray(6, 12)]).stream());
+      expect(c1.status).toBe(200);
+      expect(receivedChunks).toHaveLength(2);
+      expect(receivedChunks[0]?.auth).toBe("Bearer test-secret-key");
+      expect(Array.from(receivedChunks[0]!.bytes)).toEqual([0x89, 0x50, 0x4e, 0x47, 1, 2]);
+      expect(Array.from(receivedChunks[1]!.bytes)).toEqual([3, 4, 5, 6, 7, 8]);
+
+      // 6. Finalize: first call returns 202 finalizing, second call returns 200 done
+      const fin1 = await completeChunkedUpload(uploadId, "555");
+      expect(fin1.status).toBe(202);
+      const fin2 = await completeChunkedUpload(uploadId, "555");
+      expect(fin2.status).toBe(200);
+      const finJson = (await fin2.json()) as { status: string; upload: { name: string; pending: boolean } };
+      expect(finJson.status).toBe("done");
+      expect(finJson.upload.name).toBe("Chunky Kitty");
+      expect(finJson.upload.pending).toBe(false);
+
+      // 7. Bad magic bytes on chunk 0 aborts the session on CDN
+      const badMagicStart = await startChunkedUpload({
+        cat: "susan",
+        filename: "fake.png",
+        typedName: "",
+        size: 8,
+        uploader,
+      });
+      expect(badMagicStart.ok).toBe(true);
+      if (!badMagicStart.ok) return;
+      const badChunkRes = await proxyUploadChunk(
+        badMagicStart.init.upload_id,
+        "555",
+        0,
+        8,
+        new Blob([new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7])]).stream(),
+      );
+      expect(badChunkRes.status).toBe(400);
+      expect(chunkSessions.has(badMagicStart.init.upload_id)).toBe(false);
+
+      // 8. Explicit cancel
+      const cancelStart = await startChunkedUpload({
+        cat: "susan",
+        filename: "cancel.png",
+        typedName: "",
+        size: 8,
+        uploader,
+      });
+      if (cancelStart.ok) {
+        const cancelRes = await cancelChunkedUpload(cancelStart.init.upload_id, "555");
+        expect(cancelRes.status).toBe(200);
+        expect(aborted).toBe(true);
+      }
+    } finally {
+      (config.web as { filesBase: string; filesApiKey: string }).filesBase = prevBase;
+      (config.web as { filesBase: string; filesApiKey: string }).filesApiKey = prevKey;
+      fakeCdn.stop(true);
+    }
   });
 });

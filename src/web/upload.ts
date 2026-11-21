@@ -1,11 +1,18 @@
 import { MEDIA_EXTENSIONS } from "../commands/cat";
+import { normaliseCatName } from "../catLinks";
 import { config } from "../config";
 import {
+  abortChunkedUpload,
   buildReviewMessage,
+  type ChunkedInitResult,
   cleanUploadName,
   countPendingFor,
   createUpload,
+  finalizeChunkedUpload,
+  getUploaderStatus,
+  initChunkedUpload,
   setReviewMessage,
+  uploadChunkToFiles,
   uploadToFiles,
 } from "../catUploads";
 import { logger } from "../logger";
@@ -129,4 +136,295 @@ export async function saveUpload(cat: string, file: File, typedName: string, upl
   });
   await postForReview(row);
   return { ok: true, upload: row };
+}
+
+// ---- chunked upload proxy ----
+// The client runs file-upload's protocol-2 chunked upload against our
+// /upload/{init,chunk,finalize} routes. We validate metadata and magic bytes,
+// hold the session in memory bound to the Discord user, and forward chunks
+// as streams with CAT_FILES_API_KEY attached so the key never leaves the server.
+
+const CHUNK_SESSION_TTL_MS = 2 * 3600_000;
+
+export interface PendingChunkSession {
+  userId: string;
+  displayName: string;
+  cat: string;
+  name: string;
+  filename: string;
+  ext: string;
+  contentType: string;
+  size: number;
+  headVerified: boolean;
+  finalizing: boolean;
+  result?: CatUploadRow;
+  expires: number;
+}
+
+export const chunkSessions = new Map<string, PendingChunkSession>();
+
+export function sweepExpiredChunkSessions(now = Date.now()): void {
+  for (const [id, s] of chunkSessions) {
+    if (s.expires <= now) chunkSessions.delete(id);
+  }
+}
+
+export function countInFlightFor(userId: string): number {
+  let n = 0;
+  const now = Date.now();
+  for (const s of chunkSessions.values()) {
+    if (s.userId === userId && s.expires > now && !s.result) n++;
+  }
+  return n;
+}
+
+export interface StartChunkedArgs {
+  cat: string;
+  filename: string;
+  typedName: string;
+  size: number;
+  uploader: Uploader;
+}
+
+export type StartChunkedOutcome =
+  | { ok: true; init: ChunkedInitResult }
+  | { ok: false; status: number; reason: string };
+
+export async function startChunkedUpload(args: StartChunkedArgs): Promise<StartChunkedOutcome> {
+  const cat = normaliseCatName(args.cat);
+  if (!cat) return { ok: false, status: 400, reason: "Cat name must be letters, numbers, - or _ (max 32)." };
+
+  const ext = extensionOf(args.filename);
+  if (!ext) return { ok: false, status: 400, reason: "unsupported file type" };
+
+  if (!Number.isSafeInteger(args.size) || args.size <= 0) {
+    return { ok: false, status: 400, reason: "empty file" };
+  }
+  if (args.size > config.cats.maxUploadBytes) {
+    const mb = Math.floor(config.cats.maxUploadBytes / 1024 / 1024);
+    return { ok: false, status: 413, reason: `over ${mb} MB` };
+  }
+  if (
+    !args.uploader.trusted &&
+    countPendingFor(args.uploader.id) + countInFlightFor(args.uploader.id) >= config.web.maxPendingPerUser
+  ) {
+    return { ok: false, status: 429, reason: "too many uploads waiting for review" };
+  }
+
+  const name = uploadName(args.typedName, args.filename);
+  const contentType = CONTENT_TYPES[ext]!;
+  let init: ChunkedInitResult;
+  try {
+    init = await initChunkedUpload(
+      `cat-${cat}-${Date.now()}-${args.uploader.id}${ext}`,
+      contentType,
+      args.size,
+    );
+  } catch (err) {
+    logger.error({ err }, "Chunked init on files server failed");
+    return { ok: false, status: 502, reason: "storage upload init failed" };
+  }
+
+  chunkSessions.set(init.upload_id, {
+    userId: args.uploader.id,
+    displayName: args.uploader.displayName,
+    cat,
+    name,
+    filename: args.filename,
+    ext,
+    contentType,
+    size: args.size,
+    headVerified: false,
+    finalizing: false,
+    expires: Date.now() + CHUNK_SESSION_TTL_MS,
+  });
+  return { ok: true, init };
+}
+
+// Peeks the first `need` bytes from a request stream so we can check magic
+// bytes on chunk 0 without buffering the rest of the chunk in memory.
+export async function peekStreamHead(
+  stream: ReadableStream<Uint8Array>,
+  need = 16,
+): Promise<{ head: Uint8Array; stream: ReadableStream<Uint8Array> }> {
+  const reader = stream.getReader();
+  const buffered: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < need) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        buffered.push(value);
+        total += value.byteLength;
+      }
+    }
+  } catch (err) {
+    reader.releaseLock();
+    throw err;
+  }
+
+  const head = new Uint8Array(Math.min(total, need));
+  let pos = 0;
+  for (const part of buffered) {
+    const take = Math.min(part.byteLength, head.byteLength - pos);
+    if (take <= 0) break;
+    head.set(part.subarray(0, take), pos);
+    pos += take;
+  }
+
+  const reassembled = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (buffered.length > 0) {
+        controller.enqueue(buffered.shift()!);
+        return;
+      }
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+
+  return { head, stream: reassembled };
+}
+
+export async function proxyUploadChunk(
+  uploadId: string,
+  userId: string,
+  offset: number,
+  length: number,
+  body: ReadableStream<Uint8Array> | null,
+): Promise<Response> {
+  const session = chunkSessions.get(uploadId);
+  if (!session || session.expires <= Date.now()) {
+    chunkSessions.delete(uploadId);
+    return Response.json({ detail: "upload session expired or not found" }, { status: 410 });
+  }
+  if (session.userId !== userId) {
+    return Response.json({ detail: "not your upload session" }, { status: 403 });
+  }
+  if (!body) {
+    return Response.json({ detail: "missing chunk body" }, { status: 400 });
+  }
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(length) ||
+    offset < 0 ||
+    length <= 0 ||
+    offset + length > session.size
+  ) {
+    return Response.json({ detail: "invalid chunk range" }, { status: 400 });
+  }
+
+  let forwardBody: ReadableStream<Uint8Array> = body;
+  if (offset === 0) {
+    const { head, stream } = await peekStreamHead(body, 16);
+    if (!looksLikeMedia(session.ext, head)) {
+      chunkSessions.delete(uploadId);
+      void abortChunkedUpload(uploadId);
+      return Response.json({ detail: "contents don't match the extension" }, { status: 400 });
+    }
+    session.headVerified = true;
+    forwardBody = stream;
+  }
+
+  try {
+    const upstream = await uploadChunkToFiles(uploadId, offset, length, forwardBody);
+    const text = await upstream.text();
+    return new Response(text, {
+      status: upstream.status,
+      headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
+    });
+  } catch (err) {
+    logger.error({ err, uploadId, offset, length }, "Chunk proxy to files server failed");
+    return Response.json({ detail: "storage chunk upload failed" }, { status: 502 });
+  }
+}
+
+export async function completeChunkedUpload(uploadId: string, userId: string): Promise<Response> {
+  const session = chunkSessions.get(uploadId);
+  if (!session || session.expires <= Date.now()) {
+    chunkSessions.delete(uploadId);
+    return Response.json({ detail: "upload session expired or not found" }, { status: 410 });
+  }
+  if (session.userId !== userId) {
+    return Response.json({ detail: "not your upload session" }, { status: 403 });
+  }
+  if (session.result) {
+    return Response.json({
+      status: "done",
+      upload: {
+        id: session.result.id,
+        cat: session.result.cat,
+        name: session.result.name,
+        pending: session.result.status === "pending",
+      },
+    });
+  }
+  if (!session.headVerified) {
+    return Response.json({ detail: "first chunk missing or unverified" }, { status: 409 });
+  }
+  if (session.finalizing) {
+    return Response.json({ status: "finalizing", retry_after_ms: 1500 }, { status: 202 });
+  }
+
+  const uploaderStatus = getUploaderStatus(userId);
+  if (uploaderStatus === "denied") {
+    chunkSessions.delete(uploadId);
+    void abortChunkedUpload(uploadId);
+    return Response.json({ detail: "not allowed to upload" }, { status: 403 });
+  }
+  const trusted = uploaderStatus === "allowed";
+  if (!trusted && countPendingFor(userId) >= config.web.maxPendingPerUser) {
+    chunkSessions.delete(uploadId);
+    void abortChunkedUpload(uploadId);
+    return Response.json({ detail: "too many uploads waiting for review" }, { status: 429 });
+  }
+
+  session.finalizing = true;
+  try {
+    const res = await finalizeChunkedUpload(uploadId);
+    if (res.status === "finalizing") {
+      return Response.json({ status: "finalizing", retry_after_ms: res.retry_after_ms }, { status: 202 });
+    }
+    const row = createUpload({
+      cat: session.cat,
+      name: session.name,
+      uploaderId: session.userId,
+      uploaderName: session.displayName,
+      fileId: res.file.id,
+      url: res.file.rawUrl,
+      contentType: session.contentType,
+      status: trusted ? "approved" : "pending",
+    });
+    session.result = row;
+    await postForReview(row);
+    logger.info({ userId, cat: session.cat, uploadId: row.id, size: session.size, trusted }, "Cat chunked upload");
+    return Response.json({
+      status: "done",
+      upload: { id: row.id, cat: row.cat, name: row.name, pending: row.status === "pending" },
+    });
+  } catch (err) {
+    logger.error({ err, uploadId }, "Chunked finalize on files server failed");
+    return Response.json({ detail: "storage finalize failed" }, { status: 502 });
+  } finally {
+    session.finalizing = false;
+  }
+}
+
+export async function cancelChunkedUpload(uploadId: string, userId: string): Promise<Response> {
+  const session = chunkSessions.get(uploadId);
+  if (!session) return Response.json({ status: "aborted" });
+  if (session.userId !== userId) {
+    return Response.json({ detail: "not your upload session" }, { status: 403 });
+  }
+  if (session.result) {
+    return Response.json({ detail: "upload already finalized" }, { status: 409 });
+  }
+  chunkSessions.delete(uploadId);
+  await abortChunkedUpload(uploadId);
+  return Response.json({ status: "aborted" });
 }

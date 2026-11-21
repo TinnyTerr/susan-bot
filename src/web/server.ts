@@ -10,8 +10,15 @@ import { getUploaderStatus } from "../catUploads";
 import { config } from "../config";
 import { logger } from "../logger";
 import { authorizeUrl, exchangeCode, fetchDiscordUser, type OauthSettings, randomToken, revokeToken } from "./oauth";
-import { loginPage, uploadPage } from "./pages";
-import { saveUpload } from "./upload";
+import { loginPage, UPLOAD_CLIENT_JS, uploadPage } from "./pages";
+import {
+  cancelChunkedUpload,
+  completeChunkedUpload,
+  proxyUploadChunk,
+  saveUpload,
+  startChunkedUpload,
+  sweepExpiredChunkSessions,
+} from "./upload";
 
 const log = logger.child({ module: "web" });
 const web = config.web;
@@ -57,6 +64,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [k, v] of sessions) if (v.expires <= now) sessions.delete(k);
   for (const [k, v] of pending) if (v <= now) pending.delete(k);
+  sweepExpiredChunkSessions(now);
 }, 60_000).unref();
 
 function cookie(name: string, value: string, maxAgeSec: number): string {
@@ -104,7 +112,7 @@ function html(body: string, status = 200, headers: Record<string, string> = {}):
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
       "content-security-policy":
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
       "x-content-type-options": "nosniff",
       ...headers,
     },
@@ -222,21 +230,76 @@ const server = Bun.serve({
         const s = currentSession(req);
         return s ? renderUpload(s) : html(loginPage());
       }
+      if (url.pathname === "/upload.js") {
+        return new Response(UPLOAD_CLIENT_JS, {
+          headers: {
+            "content-type": "application/javascript; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
       if (url.pathname === "/login") return handleLogin();
       if (url.pathname === "/callback") return handleCallback(req, url);
       if (url.pathname === "/health") return new Response("ok");
     }
 
-    if (req.method === "POST" && (url.pathname === "/upload" || url.pathname === "/logout")) {
+    if (req.method === "POST") {
       if (!sameOrigin(req)) return new Response("bad origin", { status: 403 });
       if (url.pathname === "/logout") {
         const sid = readCookie(req, SESSION_COOKIE);
         if (sid) sessions.delete(sid);
         return redirect("/", [cookie(SESSION_COOKIE, "", 0)]);
       }
-      const s = currentSession(req);
-      if (!s) return redirect("/");
-      return handleUpload(req, s);
+      if (url.pathname === "/upload") {
+        const s = currentSession(req);
+        if (!s) return redirect("/");
+        return handleUpload(req, s);
+      }
+      if (
+        url.pathname === "/upload/init" ||
+        url.pathname === "/upload/chunk" ||
+        url.pathname === "/upload/finalize" ||
+        url.pathname === "/upload/abort"
+      ) {
+        const s = currentSession(req);
+        if (!s) return Response.json({ detail: "not logged in" }, { status: 401 });
+        if (url.pathname === "/upload/init") {
+          const body = (await req.json().catch(() => null)) as {
+            cat?: unknown;
+            filename?: unknown;
+            name?: unknown;
+            size?: unknown;
+          } | null;
+          if (!body) return Response.json({ detail: "invalid json" }, { status: 400 });
+          const trusted = getUploaderStatus(s.userId) === "allowed";
+          const r = await startChunkedUpload({
+            cat: String(body.cat ?? ""),
+            filename: String(body.filename ?? ""),
+            typedName: String(body.name ?? ""),
+            size: Number(body.size ?? 0),
+            uploader: { id: s.userId, displayName: s.displayName, trusted },
+          });
+          if (!r.ok) return Response.json({ detail: r.reason }, { status: r.status });
+          return Response.json(r.init);
+        }
+        if (url.pathname === "/upload/chunk") {
+          return proxyUploadChunk(
+            url.searchParams.get("upload_id") ?? "",
+            s.userId,
+            Number(url.searchParams.get("offset")),
+            Number(url.searchParams.get("length")),
+            req.body,
+          );
+        }
+        if (url.pathname === "/upload/finalize") {
+          const body = (await req.json().catch(() => null)) as { upload_id?: unknown } | null;
+          return completeChunkedUpload(String(body?.upload_id ?? ""), s.userId);
+        }
+        if (url.pathname === "/upload/abort") {
+          return cancelChunkedUpload(url.searchParams.get("upload_id") ?? "", s.userId);
+        }
+      }
     }
 
     return new Response("not found", { status: 404 });
