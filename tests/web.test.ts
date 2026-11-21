@@ -7,7 +7,7 @@ import { formatLinkLine, listLinks, normaliseCatName, parseLinkLine } from "../s
 import { createUpload, getUploaderStatus, reviewUpload, setUploaderStatus } from "../src/catUploads";
 import { linkContent } from "../src/commands/cat";
 import { authorizeUrl } from "../src/web/oauth";
-import { escapeHtml } from "../src/web/pages";
+import { escapeHtml, getClientBundle, uploadPage } from "../src/web/pages";
 import {
   cancelChunkedUpload,
   chunkSessions,
@@ -112,6 +112,24 @@ describe("web upload helpers", () => {
 
   test("escapeHtml", () => {
     expect(escapeHtml(`<a href="x">'&`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
+  });
+
+  test("React client bundle builds cleanly and uploadPage embeds initial props", async () => {
+    const html = uploadPage({
+      username: "lewis",
+      trusted: true,
+      cats: [{ name: "susan", count: 5 }],
+      defaultCat: "susan",
+      maxMb: 10,
+      slots: 5,
+    });
+    expect(html).toContain('id="root"');
+    expect(html).toContain('src="/app.js"');
+    const js = await getClientBundle();
+    expect(js.length).toBeGreaterThan(1000);
+    expect(js).toContain("/upload/init");
+    expect(js).toContain("/upload/chunk");
+    expect(js).toContain("/upload/finalize");
   });
 
   test("Discord authorize URL", () => {

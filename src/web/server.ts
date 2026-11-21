@@ -10,7 +10,7 @@ import { getUploaderStatus } from "../catUploads";
 import { config } from "../config";
 import { logger } from "../logger";
 import { authorizeUrl, exchangeCode, fetchDiscordUser, type OauthSettings, randomToken, revokeToken } from "./oauth";
-import { loginPage, UPLOAD_CLIENT_JS, uploadPage } from "./pages";
+import { getClientBundle, loginPage, uploadPage } from "./pages";
 import {
   cancelChunkedUpload,
   completeChunkedUpload,
@@ -125,18 +125,19 @@ function redirect(to: string, setCookie?: string[]): Response {
   return new Response(null, { status: 303, headers });
 }
 
+function buildState(s: Session) {
+  return {
+    username: s.displayName,
+    trusted: getUploaderStatus(s.userId) === "allowed",
+    cats: listCats().map((name) => ({ name, count: listMedia(name).length + listLinks(name).length })),
+    defaultCat: config.cats.defaultName,
+    maxMb: Math.floor(config.cats.maxUploadBytes / 1024 / 1024),
+    slots: UPLOAD_SLOTS,
+  };
+}
+
 function renderUpload(s: Session, extra: Partial<Parameters<typeof uploadPage>[0]> = {}) {
-  return html(
-    uploadPage({
-      username: s.displayName,
-      trusted: getUploaderStatus(s.userId) === "allowed",
-      cats: listCats().map((name) => ({ name, count: listMedia(name).length + listLinks(name).length })),
-      defaultCat: config.cats.defaultName,
-      maxMb: Math.floor(config.cats.maxUploadBytes / 1024 / 1024),
-      slots: UPLOAD_SLOTS,
-      ...extra,
-    }),
-  );
+  return html(uploadPage({ ...buildState(s), ...extra }));
 }
 
 async function inGuild(userId: string): Promise<boolean> {
@@ -230,14 +231,20 @@ const server = Bun.serve({
         const s = currentSession(req);
         return s ? renderUpload(s) : html(loginPage());
       }
-      if (url.pathname === "/upload.js") {
-        return new Response(UPLOAD_CLIENT_JS, {
+      if (url.pathname === "/app.js") {
+        const js = await getClientBundle();
+        return new Response(js, {
           headers: {
             "content-type": "application/javascript; charset=utf-8",
             "cache-control": "no-store",
             "x-content-type-options": "nosniff",
           },
         });
+      }
+      if (url.pathname === "/api/state") {
+        const s = currentSession(req);
+        if (!s) return Response.json({ detail: "not logged in" }, { status: 401 });
+        return Response.json(buildState(s));
       }
       if (url.pathname === "/login") return handleLogin();
       if (url.pathname === "/callback") return handleCallback(req, url);
