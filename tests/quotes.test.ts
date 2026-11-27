@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { db } from "../src/db";
 import { config } from "../src/config";
-import { getPersonAutocompleteChoices } from "../src/quotes";
+import { findPersonByName, getPersonAutocompleteChoices } from "../src/quotes";
+import { buildLatestQuotesEmbed } from "../src/quoteView";
 import { execute as quoteExecute } from "../src/commands/quote";
 import { execute as personExecute } from "../src/commands/person";
 
@@ -187,5 +188,37 @@ describe("quotes and people", () => {
     });
     await quoteExecute(randA);
     expect(randA.replies[0].content).toContain('"q1" — **person a**');
+  });
+
+  test("latest-quotes board embed lists latest quotes and filters by person", async () => {
+    await quoteExecute(
+      mockInteraction({ sub: "add", userId: "admin-1", strings: { quote: "q1", person: "person a" } }),
+    );
+    await quoteExecute(
+      mockInteraction({ sub: "add", userId: "admin-1", strings: { quote: "q2", person: "person b" } }),
+    );
+
+    const allEmbed = buildLatestQuotesEmbed(GUILD_ID, null).toJSON();
+    expect(allEmbed.title).toBe("Latest Quotes");
+    expect(allEmbed.description).toContain('"q1" — **person a**');
+    expect(allEmbed.description).toContain('"q2" — **person b**');
+    expect(allEmbed.fields?.[0]?.name).toBe("Top Contributors");
+    expect(allEmbed.fields?.[0]?.value).toContain("<@admin-1> — 2 quote(s)");
+
+    const personA = findPersonByName(GUILD_ID, "person a")!;
+    const filteredEmbed = buildLatestQuotesEmbed(GUILD_ID, personA).toJSON();
+    expect(filteredEmbed.title).toBe("Latest Quotes — person a");
+    expect(filteredEmbed.description).toContain('"q1" — **person a**');
+    expect(filteredEmbed.description).not.toContain('"q2"');
+  });
+
+  test("/quote latest rejects unknown person", async () => {
+    const res = mockInteraction({
+      sub: "latest",
+      userId: "admin-1",
+      strings: { person: "nobody" },
+    });
+    await quoteExecute(res);
+    expect(res.replies[0].content).toContain('No person found matching "nobody"');
   });
 });

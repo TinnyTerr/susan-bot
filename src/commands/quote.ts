@@ -6,7 +6,8 @@ import {
   SlashCommandBuilder,
 } from "discord.js";
 import { config } from "../config";
-import { db, type QuoteRow } from "../db";
+import { db, type QuoteBoardRow, type QuoteRow } from "../db";
+import { logger } from "../logger";
 import { hasManagerRole } from "../permissions";
 import {
   findPersonByNameOrNickname,
@@ -14,6 +15,11 @@ import {
   getOrCreatePerson,
   getPersonAutocompleteChoices,
 } from "../quotes";
+import {
+  buildLatestQuotesEmbed,
+  buildQuoteBoardComponents,
+  refreshQuoteBoards,
+} from "../quoteView";
 
 export const data = new SlashCommandBuilder()
   .setName("quote")
@@ -70,6 +76,18 @@ export const data = new SlashCommandBuilder()
       .addIntegerOption((o) =>
         o.setName("id").setDescription("Quote ID").setRequired(true),
       ),
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("latest")
+      .setDescription("Post/refresh a pinned board of the latest quotes (managers only)")
+      .addStringOption((o) =>
+        o
+          .setName("person")
+          .setDescription("Limit the board to one person")
+          .setRequired(false)
+          .setAutocomplete(true),
+      ),
   );
 
 function requireManager(interaction: ChatInputCommandInteraction): boolean {
@@ -118,6 +136,8 @@ export async function execute(interaction: ChatInputCommandInteraction) {
         "INSERT INTO quotes (guildId, text, personId, addedBy, createdAt) VALUES (?, ?, ?, ?, ?)",
       )
       .run(guildId, text, person?.id ?? null, interaction.user.id, Date.now());
+
+    await refreshQuoteBoards(interaction.client, guildId, person?.id ?? null);
 
     const quoteId = Number(result.lastInsertRowid);
     const attribution = person ? ` — **${person.name}**` : "";
@@ -276,8 +296,93 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
     db.query("DELETE FROM quotes WHERE id = ?").run(id);
     db.query("DELETE FROM quote_usage WHERE quoteId = ?").run(id);
+    await refreshQuoteBoards(interaction.client, guildId, existing.personId);
     await interaction.reply({
       content: `Removed quote #${id}.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  if (sub === "latest") {
+    if (!requireManager(interaction)) {
+      await interaction.reply({
+        content: "You don't have permission to manage the latest-quotes board.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const personInput = interaction.options.getString("person")?.trim();
+    const person = personInput ? findPersonByNameOrNickname(guildId, personInput) : null;
+    if (personInput && !person) {
+      await interaction.reply({
+        content: `No person found matching "${personInput}".`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const embed = buildLatestQuotesEmbed(guildId, person);
+
+    const existing = person
+      ? db
+          .query<QuoteBoardRow, [string, number]>(
+            "SELECT * FROM quote_boards WHERE guildId = ? AND personId = ?",
+          )
+          .get(guildId, person.id)
+      : db
+          .query<QuoteBoardRow, [string]>(
+            "SELECT * FROM quote_boards WHERE guildId = ? AND personId IS NULL",
+          )
+          .get(guildId);
+
+    if (existing) {
+      try {
+        const channel = await interaction.client.channels.fetch(existing.channelId);
+        if (channel && channel.isTextBased() && "messages" in channel) {
+          const message = await channel.messages.fetch(existing.messageId);
+          await message.edit({ embeds: [embed], components: buildQuoteBoardComponents() });
+          if (!message.pinned) await message.pin();
+          await interaction.reply({
+            content: `Refreshed the latest-quotes board in <#${existing.channelId}>.`,
+            flags: MessageFlags.Ephemeral,
+          });
+          return;
+        }
+      } catch {
+        // old board message/channel is gone; fall through and recreate it
+      }
+    }
+
+    const channel = interaction.channel;
+    if (!channel || !channel.isTextBased() || !("send" in channel)) {
+      await interaction.reply({
+        content: "Can't post a board in this channel.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    const message = await channel.send({ embeds: [embed], components: buildQuoteBoardComponents() });
+    try {
+      await message.pin();
+    } catch (err) {
+      logger.error({ err }, "Failed to pin quote latest-quotes board");
+    }
+
+    if (existing) {
+      db.query(
+        "UPDATE quote_boards SET channelId = ?, messageId = ?, createdAt = ? WHERE id = ?",
+      ).run(channel.id, message.id, Date.now(), existing.id);
+    } else {
+      db.query(
+        "INSERT INTO quote_boards (guildId, channelId, messageId, personId, createdAt) VALUES (?, ?, ?, ?, ?)",
+      ).run(guildId, channel.id, message.id, person?.id ?? null, Date.now());
+    }
+
+    await interaction.reply({
+      content: `Posted and pinned the latest-quotes board in <#${channel.id}>. It'll stay updated automatically.`,
       flags: MessageFlags.Ephemeral,
     });
     return;

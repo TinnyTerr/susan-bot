@@ -75,6 +75,17 @@ db.exec(`
   );
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quote_boards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guildId TEXT NOT NULL,
+    channelId TEXT NOT NULL,
+    messageId TEXT NOT NULL,
+    personId INTEGER REFERENCES people(id) ON DELETE SET NULL,
+    createdAt INTEGER NOT NULL
+  );
+`);
+
 // Cat upload site (src/web/): who may upload, and each upload's review state.
 db.exec(`
   CREATE TABLE IF NOT EXISTS cat_uploaders (
@@ -165,6 +176,15 @@ export interface QuiplashBoardRow {
   channelId: string;
   messageId: string;
   category: string | null;
+  createdAt: number;
+}
+
+export interface QuoteBoardRow {
+  id: number;
+  guildId: string;
+  channelId: string;
+  messageId: string;
+  personId: number | null;
   createdAt: number;
 }
 
