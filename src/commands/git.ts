@@ -172,7 +172,7 @@ async function handleUpdate(interaction: ChatInputCommandInteraction) {
 	}
 
 	await interaction.editReply({
-		content: `Update applied. Restarting now...\n\`\`\`\n${result.message}\`\`\`\n${formatCommitBlock(status.commits)}`,
+		content: `Update applied. Restarting now...${result.message.length > 1024 ? `\n\`\`\`\n${result.message}\`\`\`` : ""}\n${formatCommitBlock(status.commits)}`,
 		allowedMentions: { parse: [] },
 	});
 	scheduleRestart();
