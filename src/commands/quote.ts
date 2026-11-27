@@ -13,6 +13,7 @@ import {
 	formatQuote,
 	getOrCreatePerson,
 	getPersonAutocompleteChoices,
+	getPersonDisplayName,
 } from "../quotes";
 import {
 	buildLatestQuotesEmbed,
@@ -145,7 +146,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 		await refreshQuoteBoards(interaction.client, guildId, person?.id ?? null);
 
 		const quoteId = Number(result.lastInsertRowid);
-		const attribution = person ? ` — **${person.name}**` : "";
+		const attribution = person ? ` — **${getPersonDisplayName(person)}**` : "";
 		await interaction.reply({
 			content: `Added quote #${quoteId}: "${text}"${attribution}`,
 			flags: MessageFlags.Ephemeral,
@@ -178,7 +179,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 		const allQuotes = person
 			? db
 					.query<QuoteRow & { personName: string | null }, [string, number]>(
-						`SELECT q.*, p.name AS personName
+						`SELECT q.*, COALESCE(p.defaultName, p.name) AS personName
              FROM quotes q
              LEFT JOIN people p ON p.id = q.personId
              WHERE q.guildId = ? AND q.personId = ?`,
@@ -186,7 +187,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 					.all(guildId, person.id)
 			: db
 					.query<QuoteRow & { personName: string | null }, [string]>(
-						`SELECT q.*, p.name AS personName
+						`SELECT q.*, COALESCE(p.defaultName, p.name) AS personName
              FROM quotes q
              LEFT JOIN people p ON p.id = q.personId
              WHERE q.guildId = ?`,
@@ -254,7 +255,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 		const quotes = person
 			? db
 					.query<QuoteRow & { personName: string | null }, [string, number]>(
-						`SELECT q.*, p.name AS personName
+						`SELECT q.*, COALESCE(p.defaultName, p.name) AS personName
              FROM quotes q
              LEFT JOIN people p ON p.id = q.personId
              WHERE q.guildId = ? AND q.personId = ?
@@ -264,7 +265,7 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 					.all(guildId, person.id)
 			: db
 					.query<QuoteRow & { personName: string | null }, [string]>(
-						`SELECT q.*, p.name AS personName
+						`SELECT q.*, COALESCE(p.defaultName, p.name) AS personName
              FROM quotes q
              LEFT JOIN people p ON p.id = q.personId
              WHERE q.guildId = ?

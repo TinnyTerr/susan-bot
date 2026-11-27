@@ -107,6 +107,12 @@ export function getPersonAutocompleteChoices(
 	return filtered.slice(0, 25);
 }
 
+export function getPersonDisplayName(
+	person: Pick<PersonRow, "name" | "defaultName">,
+): string {
+	return person.defaultName ?? person.name;
+}
+
 export function formatQuote(
 	quote: QuoteRow,
 	personName?: string | null,

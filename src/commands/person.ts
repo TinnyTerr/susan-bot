@@ -97,6 +97,24 @@ export const data = new SlashCommandBuilder()
 	)
 	.addSubcommand((sub) =>
 		sub
+			.setName("default")
+			.setDescription("Set the default display name for a person (unlinked or admin)")
+			.addStringOption((o) =>
+				o
+					.setName("name")
+					.setDescription("Default display name to show on quotes")
+					.setRequired(true),
+			)
+			.addStringOption((o) =>
+				o
+					.setName("person")
+					.setDescription("Person (omit to use your own linked person)")
+					.setRequired(false)
+					.setAutocomplete(true),
+			),
+	)
+	.addSubcommand((sub) =>
+		sub
 			.setName("list")
 			.setDescription("List people, their Discord links, and nicknames"),
 	);
@@ -280,6 +298,62 @@ export async function execute(interaction: ChatInputCommandInteraction) {
 
 		await interaction.reply({
 			content: `Removed nickname **${nickname}** from **${resolved.person.name}**.`,
+			flags: MessageFlags.Ephemeral,
+		});
+		return;
+	}
+
+	if (sub === "default") {
+		const defaultName = interaction.options.getString("name", true).trim();
+		if (!defaultName) {
+			await interaction.reply({
+				content: "Default name can't be empty.",
+				flags: MessageFlags.Ephemeral,
+			});
+			return;
+		}
+
+		const personInput = interaction.options.getString("person")?.trim() ?? null;
+		let target: PersonRow | null = null;
+		if (!personInput) {
+			target = findPersonByDiscordUser(guildId, interaction.user.id);
+			if (!target) {
+				await interaction.reply({
+					content:
+						"You are not linked to a person. Specify a person or ask an admin to link you.",
+					flags: MessageFlags.Ephemeral,
+				});
+				return;
+			}
+		} else {
+			target = findPersonByNameOrNickname(guildId, personInput);
+			if (!target) {
+				await interaction.reply({
+					content: `No person found matching "${personInput}".`,
+					flags: MessageFlags.Ephemeral,
+				});
+				return;
+			}
+			if (
+				target.discordUserId &&
+				target.discordUserId !== interaction.user.id &&
+				!isAdmin(interaction)
+			) {
+				await interaction.reply({
+					content:
+						"That person is linked to a Discord user. Only they or an admin can change their default.",
+					flags: MessageFlags.Ephemeral,
+				});
+				return;
+			}
+		}
+
+		db.query("UPDATE people SET defaultName = ? WHERE id = ?").run(
+			defaultName,
+			target.id,
+		);
+		await interaction.reply({
+			content: `Default display name for **${target.name}** set to **${defaultName}**.`,
 			flags: MessageFlags.Ephemeral,
 		});
 		return;

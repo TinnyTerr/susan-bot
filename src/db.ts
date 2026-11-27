@@ -193,10 +193,17 @@ db.exec(`
     guildId TEXT NOT NULL,
     name TEXT NOT NULL,
     discordUserId TEXT,
+    defaultName TEXT,
     createdAt INTEGER NOT NULL,
     UNIQUE(guildId, name COLLATE NOCASE)
   );
 `);
+
+try {
+  db.exec(`ALTER TABLE people ADD COLUMN defaultName TEXT;`);
+} catch {
+  // column already exists
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS person_nicknames (
@@ -233,6 +240,7 @@ export interface PersonRow {
 	guildId: string;
 	name: string;
 	discordUserId: string | null;
+	defaultName: string | null;
 	createdAt: number;
 }
 
