@@ -167,3 +167,70 @@ export interface QuiplashBoardRow {
   category: string | null;
   createdAt: number;
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guildId TEXT NOT NULL,
+    name TEXT NOT NULL,
+    discordUserId TEXT,
+    createdAt INTEGER NOT NULL,
+    UNIQUE(guildId, name COLLATE NOCASE)
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS person_nicknames (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guildId TEXT NOT NULL,
+    personId INTEGER NOT NULL,
+    nickname TEXT NOT NULL,
+    addedBy TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    UNIQUE(guildId, personId, nickname COLLATE NOCASE)
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guildId TEXT NOT NULL,
+    text TEXT NOT NULL,
+    personId INTEGER,
+    addedBy TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quote_usage (
+    quoteId INTEGER NOT NULL,
+    usedAt INTEGER NOT NULL
+  );
+`);
+
+export interface PersonRow {
+  id: number;
+  guildId: string;
+  name: string;
+  discordUserId: string | null;
+  createdAt: number;
+}
+
+export interface PersonNicknameRow {
+  id: number;
+  guildId: string;
+  personId: number;
+  nickname: string;
+  addedBy: string;
+  createdAt: number;
+}
+
+export interface QuoteRow {
+  id: number;
+  guildId: string;
+  text: string;
+  personId: number | null;
+  addedBy: string;
+  createdAt: number;
+}
