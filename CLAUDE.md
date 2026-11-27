@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Built as a tribute to Susan, the owner's late cat.
 
 Four main commands:
+
 - **`/event`**: create/list/info/cancel events with two-tier RSVP system (basic Go/Maybe/No, or advanced with arrival/departure times and notes); `resend` (event managers only) reposts an event's embed as a new pinned message, strips buttons from and unpins the old one (so only the new message is live), useful when the pinned embed gets buried or lost
 - **`/quiplash`**: add/import/list/remove game prompts by category, draw random prompts with repeat-avoidance via cooldown tracking; `latest` (quiplash managers only) posts/refreshes a pinned "latest prompts" board that's automatically re-edited whenever prompts are added, imported, or removed, and includes a "Top Contributors" leaderboard (by total prompts added, across all categories regardless of the board's own category filter) plus an "Add Prompt" button that opens a modal (prompt text + optional category) so prompts can be added without typing the slash command — see `quiplashView.ts` and `interactions/quiplash.ts`
 - **`/cat`**: `show` (default-style usage) posts a random photo/video from a per-cat media folder (`CAT_MEDIA_DIR/<name>/`); defaults to `CAT_DEFAULT_NAME` (susan), `name:any` picks a random cat. Media can be local files or links: `add url:<link> name:<cat>` validates the URL (http(s), direct image/video extension, not a private/loopback host) and checks it's reachable, then appends it to `CAT_MEDIA_DIR/<name>/links.txt` (creating the cat folder if new) — links are posted directly as message content (Discord auto-embeds them) rather than downloaded. Optional `stretch:wide|tall|random` or `aspect:<ratio>` (`16:9`, `4x3`, `2.5`; 0.1–10, keeps pixel area roughly constant; mutually exclusive with `stretch`) on `show` restricts the pick to local .jpg/.png/.webp files and distorts it with the builtin `Bun.Image` (`resize(..., { fit: "fill" })`, longest side capped at 4096) before uploading — see `stretchImage()`. No database — reads the filesystem on each call.
@@ -48,15 +49,18 @@ On startup, the bot syncs slash commands — any stale commands from older versi
 **Shard Manager + Shard split (`src/index.ts`, `src/bot.ts`)**
 
 `bun run dev`/`bun run start` run `src/index.ts`, which is a supervisor, not the Discord client. It spawns one child process per shard from `src/bot.ts` (count from `SHARD_COUNT`, default 1) via `Bun.spawn` with IPC enabled, and keeps them alive:
+
 - On a clean exit requested by the shard itself (`process.send({ type: "restart" })`, used by `/git update` and auto-update — see `scheduleRestart()` in `src/update.ts`), the manager spawns a fresh shard process immediately.
 - On an unexpected crash, the manager respawns after a short delay, with a crash-loop guard (gives up after 5 crashes within 60s).
 - The manager itself is never replaced or restarted — this is why updates no longer leave an orphaned background process: only the shard child is killed and respawned, the supervisor watching it stays up the whole time.
 
 **Shard (`src/bot.ts`, `src/client.ts`)**
+
 - `bot.ts` is the shard entry: builds a `Bot`, starts it, and on `SIGTERM` (sent by the manager on shutdown or restart) stops it and exits cleanly
 - `client.ts` `Bot` owns the discord.js `Client` (`SHARD_ID`/`SHARD_COUNT` env vars set by the manager, guild intents) and a `ManagerRegistry`; `start()` registers managers, runs `initAll()`, logs in, and runs `readyAll()` on `clientReady`; `stop()` runs `stopAll()` then destroys the client
 
 **Managers (`src/core/`, `src/managers/`)** — same layout as the `discord-template` repo
+
 - `core/Manager.ts`: base class (EventEmitter, pino child logger, `init()`/`ready()`/`stop()` hooks); `core/ManagerRegistry.ts`: holds managers by name plus a shared `bus`
 - `CommandManager`: loads `src/commands/*.ts` (default export via `defineCommand()`), syncs them to Discord on ready (stale commands removed; `loadCommands()`/`syncCommands()` are also used by `deploy-commands.ts`), dispatches slash commands and autocomplete
 - `InteractionManager`: loads `src/interactions/*.ts` (default export one or an array of `defineInteraction({ kind, prefix, execute })`) and routes buttons/modals by customId prefix
@@ -65,9 +69,11 @@ On startup, the bot syncs slash commands — any stale commands from older versi
 - To add a command/handler/event: drop a file in the matching folder, no registration elsewhere. Command files also keep named `data`/`execute` exports (tests import `execute`)
 
 **Command System**
+
 - `src/commands/*.ts` default-export a `Command` (`data`, `execute`, optional `autocomplete`); `cat.ts` provides `autocomplete` for cat-name suggestions
 
 **Git Auto-Update (`src/git.ts`, `src/update.ts`, `src/commands/git.ts`)**
+
 - `git.ts`: thin wrappers around `git` CLI calls (`fetch`, `rev-parse`, `log`, `status --porcelain`, `pull --ff-only`) via `Bun.spawnSync`
 - `update.ts`: `checkForUpdates()` fetches + diffs local vs. `origin/<branch>`; `applyUpdate()` pulls (refuses if the working tree is dirty) and runs `bun install` if `AUTO_UPDATE_INSTALL_DEPS`; `scheduleRestart()` sends `{ type: "restart" }` over IPC to the shard manager (`src/index.ts`, our parent process) and exits — the manager spawns the replacement, so this works regardless of how the bot was started (`bun run start`, `bun run dev`, a process manager)
 - `managers/UpdateManager.ts`: polls on `AUTO_UPDATE_POLL_INTERVAL_MS` when `AUTO_UPDATE_ENABLED=true` and applies+restarts automatically
@@ -75,28 +81,34 @@ On startup, the bot syncs slash commands — any stale commands from older versi
 - Requires the deployment to be a git checkout with an `origin` remote
 
 **Logging (`src/logger.ts`, `src/discordLogger.ts`)**
+
 - `logger.ts`: single pino instance, level/pretty-print controlled by `LOG_LEVEL`/`LOG_PRETTY`; used throughout instead of `console.*`
 - `discordLogger.ts`: `setLoggerClient()` (called once on ready) + `logToDiscordChannel(level, message)` mirrors git pulls, updates, and errors to `LOG_CHANNEL_ID` if set; no-op otherwise
 
 **Database Layer (`src/db.ts`)**
+
 - SQLite database initialized with WAL mode
 - Tables: `events`, `rsvps`, `prompts`, `prompt_usage`, `quiplash_boards`, `cat_uploads`, `cat_uploaders`
 - Exports TypeScript interfaces for all row types (EventRow, RsvpRow, PromptRow)
 - All DB queries use bun:sqlite's query builder with typed generics — avoid raw SQL
 
 **Configuration (`src/config.ts`)**
+
 - Centralized config object populated from environment variables (see `.env.example`)
 - All behavioral knobs live here: display settings, role-based permissions, RSVP emoji, cleanup intervals, Quiplash repeat-avoidance
 - Parsing helpers: `required()`, `optional()`, `int()`, `roleList()`, `bool()`
 
 **Cleanup (`src/managers/CleanupManager.ts`)**
+
 - polls on `EVENT_CLEANUP_POLL_INTERVAL_MS` and deletes events (and their rsvps) whose `startTime` is older than `EVENT_CLEANUP_HOURS`; disabled when `EVENT_CLEANUP_HOURS` is 0
 
 **Interactions (`src/interactions/rsvp.ts`)**
+
 - Handles RSVP button clicks (yes/maybe/no) — updates `rsvps` table, edits embed to show counts
 - Handles modal submission from advanced RSVP (arrival time, departure time, note)
 
 **Utilities**
+
 - `src/eventView.ts`: builds Discord embeds (`buildEventEmbed()`) and components (`buildEventComponents()`) for event messages
 - `src/quiplashView.ts`: builds the "latest prompts" board embed (`buildLatestPromptsEmbed()`) and re-edits every stored board message for a guild/category (`refreshQuiplashBoards()`), backed by the `quiplash_boards` table (one row per pinned board, `category = NULL` means "all categories")
 - `src/formatting.ts`: Discord timestamp formatting with relative/absolute modes
@@ -117,6 +129,7 @@ Cleanup loop runs independently: every `EVENT_CLEANUP_POLL_INTERVAL_MS`, deletes
 ## Configuration & Environment Variables
 
 All knobs in `.env` (see `.env.example`):
+
 - **Discord**: `DISCORD_TOKEN`, `CLIENT_ID`, `GUILD_ID` (optional, for fast propagation)
 - **Database**: `DATABASE_PATH` (defaults to `./data/bot.sqlite`)
 - **Admin**: `ADMIN_USER_IDS` (comma-separated Discord user IDs) bypass every manager-role check bot-wide (events, quiplash, `/git update`)
@@ -137,9 +150,12 @@ All knobs in `.env` (see `.env.example`):
 **Timestamps**: Store milliseconds since epoch in DB (JavaScript native). Format for Discord with `discordTimestamp(ms, "f" | "R")` — "f" for absolute, "R" for relative ("in 2 hours").
 
 **DB Queries**: Use bun:sqlite's typed query builder:
+
 ```typescript
-db.query<EventRow, [number]>("SELECT * FROM events WHERE id = ?").get(eventId)
-db.query<RsvpRow, [number]>("SELECT * FROM rsvps WHERE eventId = ?").all(eventId)
+db.query<EventRow, [number]>("SELECT * FROM events WHERE id = ?").get(eventId);
+db.query<RsvpRow, [number]>("SELECT * FROM rsvps WHERE eventId = ?").all(
+	eventId,
+);
 ```
 
 **Ephemeral Replies**: Use `MessageFlags.Ephemeral` for command errors/confirmations only visible to the user.

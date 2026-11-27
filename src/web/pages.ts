@@ -1,9 +1,17 @@
 import { join } from "node:path";
 
 export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;",
-  );
+	return s.replace(/[&<>"']/g, (c) =>
+		c === "&"
+			? "&amp;"
+			: c === "<"
+				? "&lt;"
+				: c === ">"
+					? "&gt;"
+					: c === '"'
+						? "&quot;"
+						: "&#39;",
+	);
 }
 
 const STYLE = `
@@ -29,79 +37,87 @@ const STYLE = `
 `;
 
 function layout(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title><style>${STYLE}</style></head>
 <body><main>${body}</main></body></html>`;
 }
 
 export function loginPage(error?: string): string {
-  return layout(
-    "Cat uploads",
-    `<h1>Cat uploads</h1>
+	return layout(
+		"Cat uploads",
+		`<h1>Cat uploads</h1>
 <p class="muted">Add photos and videos to the pool <code>/cat</code> draws from.</p>
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <p><a class="button" href="/login">Log in with Discord</a></p>`,
-  );
+	);
 }
 
 export interface UploadPageOpts {
-  username: string;
-  trusted: boolean;
-  cats: { name: string; count: number }[];
-  defaultCat: string;
-  results?: {
-    added: { name: string; pending: boolean }[];
-    failed: { name: string; reason: string }[];
-    cat: string;
-  };
-  error?: string;
-  maxMb: number;
-  slots: number;
+	username: string;
+	trusted: boolean;
+	cats: { name: string; count: number }[];
+	defaultCat: string;
+	results?: {
+		added: { name: string; pending: boolean }[];
+		failed: { name: string; reason: string }[];
+		cat: string;
+	};
+	error?: string;
+	maxMb: number;
+	slots: number;
 }
 
 export function uploadPage(o: UploadPageOpts): string {
-  const options = o.cats.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
-  const counts = o.cats.length
-    ? o.cats.map((c) => `<li>${escapeHtml(c.name)} <span class="muted">(${c.count})</span></li>`).join("")
-    : `<li class="muted">No cats yet.</li>`;
+	const options = o.cats
+		.map((c) => `<option value="${escapeHtml(c.name)}">`)
+		.join("");
+	const counts = o.cats.length
+		? o.cats
+				.map(
+					(c) =>
+						`<li>${escapeHtml(c.name)} <span class="muted">(${c.count})</span></li>`,
+				)
+				.join("")
+		: `<li class="muted">No cats yet.</li>`;
 
-  let results = "";
-  if (o.results) {
-    const { added, failed, cat } = o.results;
-    const live = added.filter((a) => !a.pending);
-    const queued = added.filter((a) => a.pending);
-    const names = (xs: { name: string }[]) => xs.map((x) => escapeHtml(x.name)).join(", ");
-    results = `<div class="card" style="margin-bottom:1rem">
+	let results = "";
+	if (o.results) {
+		const { added, failed, cat } = o.results;
+		const live = added.filter((a) => !a.pending);
+		const queued = added.filter((a) => a.pending);
+		const names = (xs: { name: string }[]) =>
+			xs.map((x) => escapeHtml(x.name)).join(", ");
+		results = `<div class="card" style="margin-bottom:1rem">
 ${live.length ? `<p class="ok">Added to ${escapeHtml(cat)}: ${names(live)}</p>` : ""}
 ${queued.length ? `<p>Waiting for review (${escapeHtml(cat)}): ${names(queued)}</p>` : ""}
 ${failed.length ? `<p class="err">Skipped:</p><ul>${failed.map((f) => `<li>${escapeHtml(f.name)}: ${escapeHtml(f.reason)}</li>`).join("")}</ul>` : ""}
 </div>`;
-  }
+	}
 
-  const rows = Array.from(
-    { length: o.slots },
-    (_, i) => `<div class="row" data-slot="${i}">
+	const rows = Array.from(
+		{ length: o.slots },
+		(_, i) => `<div class="row" data-slot="${i}">
     <input name="file${i}" type="file" ${i === 0 ? "required" : ""}
       accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.mov,.webm,image/*,video/*">
     <input name="name${i}" type="text" maxlength="80" placeholder="Name (optional, defaults to the filename)">
   </div>`,
-  ).join("");
+	).join("");
 
-  const propsJson = escapeHtml(
-    JSON.stringify({
-      username: o.username,
-      trusted: o.trusted,
-      cats: o.cats,
-      defaultCat: o.defaultCat,
-      maxMb: o.maxMb,
-      slots: o.slots,
-    }),
-  );
+	const propsJson = escapeHtml(
+		JSON.stringify({
+			username: o.username,
+			trusted: o.trusted,
+			cats: o.cats,
+			defaultCat: o.defaultCat,
+			maxMb: o.maxMb,
+			slots: o.slots,
+		}),
+	);
 
-  return layout(
-    "Cat uploads",
-    `<div id="root" data-props="${propsJson}"><header><h1>Cat uploads</h1>
+	return layout(
+		"Cat uploads",
+		`<div id="root" data-props="${propsJson}"><header><h1>Cat uploads</h1>
 <form method="post" action="/logout"><span class="muted">${escapeHtml(o.username)}</span>
 <button class="link" type="submit">log out</button></form></header>
 ${o.error ? `<p class="err">${escapeHtml(o.error)}</p>` : ""}
@@ -120,22 +136,22 @@ ${results}
 <h2 style="font-size:1.1rem;margin-top:2rem">Cats</h2>
 <ul>${counts}</ul></div>
 <script src="/app.js" defer></script>`,
-  );
+	);
 }
 
 let cachedBundle: string | null = null;
 
 export async function getClientBundle(): Promise<string> {
-  if (cachedBundle) return cachedBundle;
-  const built = await Bun.build({
-    entrypoints: [join(import.meta.dir, "client.tsx")],
-    target: "browser",
-    minify: true,
-  });
-  if (!built.success || !built.outputs[0]) {
-    const logs = built.logs.map((l) => l.message).join("; ");
-    throw new Error(`Failed to bundle React client: ${logs}`);
-  }
-  cachedBundle = await built.outputs[0].text();
-  return cachedBundle;
+	if (cachedBundle) return cachedBundle;
+	const built = await Bun.build({
+		entrypoints: [join(import.meta.dir, "client.tsx")],
+		target: "browser",
+		minify: true,
+	});
+	if (!built.success || !built.outputs[0]) {
+		const logs = built.logs.map((l) => l.message).join("; ");
+		throw new Error(`Failed to bundle React client: ${logs}`);
+	}
+	cachedBundle = await built.outputs[0].text();
+	return cachedBundle;
 }

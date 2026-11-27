@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
-import { config } from "./config";
-import { dirname } from "node:path";
 import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { config } from "./config";
 
 mkdirSync(dirname(config.databasePath), { recursive: true });
 
@@ -25,11 +25,10 @@ db.exec(`
 `);
 
 try {
-  db.exec(`ALTER TABLE events ADD COLUMN threadId TEXT;`);
+	db.exec(`ALTER TABLE events ADD COLUMN threadId TEXT;`);
 } catch {
-  // column already exists
+	// column already exists
 }
-
 
 db.exec(`DROP TABLE IF EXISTS event_reminders_sent;`);
 
@@ -115,77 +114,77 @@ db.exec(`
 `);
 
 export interface CatUploaderRow {
-  userId: string;
-  status: "allowed" | "denied";
-  setBy: string;
-  updatedAt: number;
+	userId: string;
+	status: "allowed" | "denied";
+	setBy: string;
+	updatedAt: number;
 }
 
 export interface CatUploadRow {
-  id: number;
-  cat: string;
-  name: string;
-  uploaderId: string;
-  uploaderName: string;
-  fileId: number;
-  url: string;
-  contentType: string;
-  status: "pending" | "approved" | "denied";
-  reviewedBy: string | null;
-  reviewChannelId: string | null;
-  reviewMessageId: string | null;
-  createdAt: number;
+	id: number;
+	cat: string;
+	name: string;
+	uploaderId: string;
+	uploaderName: string;
+	fileId: number;
+	url: string;
+	contentType: string;
+	status: "pending" | "approved" | "denied";
+	reviewedBy: string | null;
+	reviewChannelId: string | null;
+	reviewMessageId: string | null;
+	createdAt: number;
 }
 
 export interface EventRow {
-  id: number;
-  guildId: string;
-  channelId: string;
-  messageId: string | null;
-  threadId: string | null;
-  name: string;
-  description: string | null;
-  startTime: number;
-  creatorId: string;
-  createdAt: number;
-  cancelled: number;
+	id: number;
+	guildId: string;
+	channelId: string;
+	messageId: string | null;
+	threadId: string | null;
+	name: string;
+	description: string | null;
+	startTime: number;
+	creatorId: string;
+	createdAt: number;
+	cancelled: number;
 }
 
 export interface RsvpRow {
-  eventId: number;
-  userId: string;
-  status: "yes" | "maybe" | "no";
-  arrival: string | null;
-  departure: string | null;
-  note: string | null;
-  updatedAt: number;
+	eventId: number;
+	userId: string;
+	status: "yes" | "maybe" | "no";
+	arrival: string | null;
+	departure: string | null;
+	note: string | null;
+	updatedAt: number;
 }
 
 export interface PromptRow {
-  id: number;
-  guildId: string;
-  category: string;
-  text: string;
-  addedBy: string;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	category: string;
+	text: string;
+	addedBy: string;
+	createdAt: number;
 }
 
 export interface QuiplashBoardRow {
-  id: number;
-  guildId: string;
-  channelId: string;
-  messageId: string;
-  category: string | null;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	channelId: string;
+	messageId: string;
+	category: string | null;
+	createdAt: number;
 }
 
 export interface QuoteBoardRow {
-  id: number;
-  guildId: string;
-  channelId: string;
-  messageId: string;
-  personId: number | null;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	channelId: string;
+	messageId: string;
+	personId: number | null;
+	createdAt: number;
 }
 
 db.exec(`
@@ -230,27 +229,27 @@ db.exec(`
 `);
 
 export interface PersonRow {
-  id: number;
-  guildId: string;
-  name: string;
-  discordUserId: string | null;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	name: string;
+	discordUserId: string | null;
+	createdAt: number;
 }
 
 export interface PersonNicknameRow {
-  id: number;
-  guildId: string;
-  personId: number;
-  nickname: string;
-  addedBy: string;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	personId: number;
+	nickname: string;
+	addedBy: string;
+	createdAt: number;
 }
 
 export interface QuoteRow {
-  id: number;
-  guildId: string;
-  text: string;
-  personId: number | null;
-  addedBy: string;
-  createdAt: number;
+	id: number;
+	guildId: string;
+	text: string;
+	personId: number | null;
+	addedBy: string;
+	createdAt: number;
 }

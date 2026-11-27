@@ -50,6 +50,7 @@ descriptions) and is centralized in `src/config.ts`. Highlights:
 ## Commands
 
 ### `/event`
+
 - `create name when [description] [channel]` — natural-language time parsing (e.g. "next
   Friday 7pm", "2026-08-01 19:00"). Posts an embed with RSVP buttons.
 - `list` — upcoming events.
@@ -57,12 +58,14 @@ descriptions) and is centralized in `src/config.ts`. Highlights:
 - `cancel id` — marks an event cancelled and updates its message.
 
 **RSVPs** have two tiers:
+
 - **Basic**: Going / Maybe / Can't go buttons.
 - **Advanced**: an "Arrival / Departure" button opens a form to specify what time you can
   get there, when you need to leave, and a free-text note (bringing food, +1, etc.). Can
   be disabled via `EVENT_ADVANCED_RSVP_ENABLED=false`.
 
 ### `/quiplash`
+
 - `add prompt [category]` — add one prompt.
 - `import prompts [category]` — bulk add, one prompt per line (or `;`-separated).
 - `random [count] [category]` — draw prompts for a game session.
@@ -71,6 +74,7 @@ descriptions) and is centralized in `src/config.ts`. Highlights:
 - `categories` — list categories in use with counts.
 
 ### `/cat`
+
 - `[name]` — posts a random photo or video of the named cat (autocompletes from the
   folders in `CAT_MEDIA_DIR`). With no name it posts the default cat (`CAT_DEFAULT_NAME`,
   Susan out of the box); pass `any` to draw from all cats.
@@ -81,6 +85,7 @@ Supported formats: jpg, jpeg, png, gif, webp, mp4, mov, webm. Files over the upl
 limit are skipped.
 
 #### Upload site
+
 `bun run web` serves a page for uploading cat photos/videos. Uploaders log in with
 Discord (`identify` scope, members of `GUILD_ID` only). Files are stored on the files
 server under one account (`CAT_FILES_API_KEY`), and the file's raw link is appended to
@@ -88,6 +93,7 @@ server under one account (`CAT_FILES_API_KEY`), and the file's raw link is appen
 id. `/cat show` then posts it as `<name> from @uploader` (no ping).
 
 Moderation:
+
 - Uploads from unknown users wait for review. They're posted to `CAT_REVIEW_CHANNEL_ID`
   with **Approve**, **Approve with rename** (modal to change name and/or cat),
   **Approve + trust user** and **Deny** buttons. `/cat review` shows the oldest five.
@@ -98,6 +104,7 @@ Moderation:
 - All of the above need `CAT_MANAGER_ROLE_IDS` (blank = `ADMIN_USER_IDS` only).
 
 Setup:
+
 1. Developer portal → this bot's application → OAuth2: add `<WEB_PUBLIC_URL>/callback`
    as a redirect and copy the client secret into `DISCORD_CLIENT_SECRET`.
 2. Make an API key on the files server for the storage account → `CAT_FILES_API_KEY`.
@@ -108,6 +115,7 @@ Sessions are in memory, so restarting the site logs everyone out. `links.txt` li
 `url[<TAB>name[<TAB>uploaderId]]`, so old files of bare URLs still work.
 
 ### `/git`
+
 - `status` — shows the current commit, whether origin has new commits, and whether the
   working tree has uncommitted local changes. Ephemeral, anyone can run it.
 - `update` — pulls the latest code (fast-forward only), runs `bun install` if
