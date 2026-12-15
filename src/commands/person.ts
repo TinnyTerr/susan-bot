@@ -98,7 +98,9 @@ export const data = new SlashCommandBuilder()
 	.addSubcommand((sub) =>
 		sub
 			.setName("default")
-			.setDescription("Set the default display name for a person (unlinked or admin)")
+			.setDescription(
+				"Set the default display name for a person (unlinked or admin)",
+			)
 			.addStringOption((o) =>
 				o
 					.setName("name")

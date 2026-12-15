@@ -63,7 +63,11 @@ function spawnShard(id: number) {
 }
 
 // process.env.uptime cannot be undefined as we literally check it
-if (typeof process.env.UPTIME_URL === "string") setInterval(() => {fetch(new URL(process.env.UPTIME_URL!)).catch((err) => logger.error(err));}, 60_000)
+if (typeof process.env.UPTIME_URL === "string")
+	setInterval(() => {
+		fetch(new URL(process.env.UPTIME_URL!)).catch((err) => logger.error(err));
+	}, 60_000);
+else logger.warn({ url: process.env.UPTIME_URL }, "No uptime URL provided");
 
 function handleShardMessage(id: number, message: unknown) {
 	if (

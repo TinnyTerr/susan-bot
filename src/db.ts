@@ -200,9 +200,9 @@ db.exec(`
 `);
 
 try {
-  db.exec(`ALTER TABLE people ADD COLUMN defaultName TEXT;`);
+	db.exec(`ALTER TABLE people ADD COLUMN defaultName TEXT;`);
 } catch {
-  // column already exists
+	// column already exists
 }
 
 db.exec(`
