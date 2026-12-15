@@ -67,7 +67,7 @@ if (typeof process.env.UPTIME_URL === "string")
 	setInterval(() => {
 		fetch(new URL(process.env.UPTIME_URL!)).catch((err) => logger.error(err));
 	}, 60_000);
-else logger.warn({ url: process.env.UPTIME_URL }, "No uptime URL provided");
+logger.warn({ url: process.env.UPTIME_URL }, "Uptime URL");
 
 function handleShardMessage(id: number, message: unknown) {
 	if (
