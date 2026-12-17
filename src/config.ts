@@ -31,6 +31,13 @@ export function int(name: string, fallback: number): number {
 	return Number.isFinite(n) ? n : fallback;
 }
 
+export function float(name: string, fallback: number): number {
+	const raw = process.env[name];
+	if (!raw) return fallback;
+	const n = Number.parseFloat(raw);
+	return Number.isFinite(n) ? n : fallback;
+}
+
 export const config = {
 	discordToken: required("DISCORD_TOKEN"),
 	clientId: required("CLIENT_ID"),
@@ -162,6 +169,15 @@ export const config = {
 		managerRoleIds: roleList("CAT_MANAGER_ROLE_IDS"),
 		// Cap on one user's uploads waiting for review.
 		maxPendingPerUser: int("CAT_MAX_PENDING_PER_USER", 20),
+	},
+
+	video: {
+		ffmpegPath: optional("FFMPEG_PATH", "ffmpeg"),
+		ffprobePath: optional("FFPROBE_PATH", "ffprobe"),
+		maxMessages: int("VIDEO_MAX_MESSAGES", 200),
+		defaultSecondsPerWord: float("VIDEO_SECONDS_PER_WORD", 1),
+		minSlideSeconds: float("VIDEO_MIN_SLIDE_SECONDS", 2),
+		maxUploadBytes: int("VIDEO_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
 	},
 };
 

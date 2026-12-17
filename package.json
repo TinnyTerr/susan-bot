@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@discordjs/voice": "^0.19.2",
+		"@napi-rs/canvas": "^1.2.1",
 		"chrono-node": "^2.7.7",
 		"discord.js": "^14.16.3",
 		"pino": "^10.3.1",
