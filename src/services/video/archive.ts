@@ -164,7 +164,11 @@ export function buildTranscriptText(
 	};
 	for (const m of messages) {
 		for (const item of m.media) {
-			if (item.kind === "image" || item.kind === "sticker" || item.kind === "gif")
+			if (
+				item.kind === "image" ||
+				item.kind === "sticker" ||
+				item.kind === "gif"
+			)
 				counts.image++;
 			else if (item.kind === "video") counts.video++;
 			else if (item.kind === "voice" || item.kind === "audio") counts.voice++;

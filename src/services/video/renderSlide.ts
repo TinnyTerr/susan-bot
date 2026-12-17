@@ -109,7 +109,7 @@ function avatarFallbackColor(id: string): string {
 	for (let i = 0; i < id.length; i++) {
 		hash = (hash * 31 + id.charCodeAt(i)) | 0;
 	}
-	return palette[Math.abs(hash) % palette.length]!;
+	return palette[Math.abs(hash) % palette.length] ?? "#5865f2";
 }
 
 async function drawCircularAvatar(
@@ -299,7 +299,7 @@ async function layoutRichTokens(
 			if (l > 0) {
 				flushLine(false);
 			}
-			let segment = rawLines[l]!;
+			let segment = rawLines[l] ?? "";
 			if (atLineStart && segment.startsWith("> ")) {
 				currentBlockquote = true;
 				segment = segment.slice(2);
@@ -348,7 +348,7 @@ function drawRichLines(
 	let y = startY;
 	const emojiSize = Math.round(fontSize * 1.15);
 
-	for (let i = 0; i < lines.length; i++) {
+	for (const line of lines) {
 		if (y + lineHeight > maxBottomY) {
 			ctx.font = `400 ${fontSize}px ${FONT_SANS}`;
 			ctx.fillStyle = COLORS.textMuted;
@@ -357,8 +357,6 @@ function drawRichLines(
 			ctx.fillText("…", x, y);
 			return y + Math.round(lineHeight * 0.5);
 		}
-
-		const line = lines[i]!;
 		let cursorX = x;
 		if (line.blockquote) {
 			ctx.fillStyle = COLORS.replySpine;
@@ -618,7 +616,10 @@ function drawVoiceOrAudioCard(
 	ctx.font = `600 15px ${FONT_MONO}`;
 	const durWidth = ctx.measureText(durationText).width;
 	const waveAvailW = cardW - (waveStartX - x) - durWidth - 36;
-	const barCount = Math.min(bars.length, Math.max(16, Math.floor(waveAvailW / 6)));
+	const barCount = Math.min(
+		bars.length,
+		Math.max(16, Math.floor(waveAvailW / 6)),
+	);
 	const step = waveAvailW / barCount;
 
 	for (let i = 0; i < barCount; i++) {
@@ -713,8 +714,8 @@ async function drawStaticVisuals(
 		return;
 	}
 
-	if (validImgs.length === 1) {
-		const { media, img } = validImgs[0]!;
+	if (validImgs.length === 1 && validImgs[0]) {
+		const { media, img } = validImgs[0];
 		const capW = media.kind === "sticker" ? Math.min(180, maxWidth) : maxWidth;
 		const capH = media.kind === "sticker" ? Math.min(180, availH) : availH;
 		const scale = Math.min(capW / img.width, capH / img.height, 2);
@@ -738,8 +739,7 @@ async function drawStaticVisuals(
 	const cellW = Math.floor((Math.min(820, maxWidth) - gap) / cols);
 	const cellH = Math.floor((availH - (rows - 1) * gap) / rows);
 
-	for (let i = 0; i < validImgs.length; i++) {
-		const { img } = validImgs[i]!;
+	for (const [i, { img }] of validImgs.entries()) {
 		const col = i % cols;
 		const row = Math.floor(i / cols);
 		const cx = x + col * (cellW + gap);

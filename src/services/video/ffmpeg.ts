@@ -39,7 +39,8 @@ function planMessageSegments(
 				Boolean(m.localPath),
 		);
 		const staticVisuals = msg.media.filter(
-			(m) => (m.kind === "image" || m.kind === "sticker") && Boolean(m.localPath),
+			(m) =>
+				(m.kind === "image" || m.kind === "sticker") && Boolean(m.localPath),
 		);
 		const files = msg.media.filter(
 			(m) =>
@@ -98,8 +99,7 @@ function planMessageSegments(
 			}
 		}
 
-		for (let i = 0; i < subSegments.length; i++) {
-			const sub = subSegments[i]!;
+		for (const [i, sub] of subSegments.entries()) {
 			segments.push({
 				spec: {
 					message: msg,
@@ -119,11 +119,14 @@ function planMessageSegments(
 }
 
 async function runFfmpeg(args: string[], cwd?: string): Promise<void> {
-	const proc = Bun.spawn([config.video.ffmpegPath, "-hide_banner", "-loglevel", "error", ...args], {
-		cwd,
-		stdout: "ignore",
-		stderr: "pipe",
-	});
+	const proc = Bun.spawn(
+		[config.video.ffmpegPath, "-hide_banner", "-loglevel", "error", ...args],
+		{
+			cwd,
+			stdout: "ignore",
+			stderr: "pipe",
+		},
+	);
 	const stderr = await new Response(proc.stderr).text();
 	const code = await proc.exited;
 	if (code !== 0) {
@@ -250,7 +253,8 @@ async function encodeVideoSegment(
 	outTsPath: string,
 ): Promise<void> {
 	const dur = durationSec.toFixed(3);
-	const mediaPath = media.localPath!;
+	const mediaPath = media.localPath;
+	if (!mediaPath) throw new Error("Missing localPath for video segment");
 	const loopArgs = media.kind === "gif" ? ["-stream_loop", "-1"] : [];
 
 	const vFilter = [
@@ -379,8 +383,7 @@ export async function buildConversationVideo(
 	const planned = planMessageSegments(messages, opts.minSlideSeconds);
 	const tsFiles: string[] = [];
 
-	for (let i = 0; i < planned.length; i++) {
-		const seg = planned[i]!;
+	for (const [i, seg] of planned.entries()) {
 		const tag = String(i + 1).padStart(4, "0");
 		const pngPath = join(slidesDir, `slide_${tag}.png`);
 		const tsName = `seg_${tag}.ts`;
@@ -451,7 +454,7 @@ export async function buildConversationVideo(
 		segmentsDir,
 	);
 
-	let fileStats = await stat(outputPath);
+	const fileStats = await stat(outputPath);
 
 	// If slightly over the upload threshold and no external files server is
 	// configured, attempt a compact 540p re-encode so Discord accepts it.

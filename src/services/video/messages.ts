@@ -47,11 +47,11 @@ export function parseMessageRef(raw: string): MessageRef | null {
 		return { messageId: trimmed };
 	}
 	const linkMatch = trimmed.match(MESSAGE_LINK_RE);
-	if (linkMatch) {
+	if (linkMatch?.[3]) {
 		return {
 			guildId: linkMatch[1] === "@me" ? undefined : linkMatch[1],
 			channelId: linkMatch[2],
-			messageId: linkMatch[3]!,
+			messageId: linkMatch[3],
 		};
 	}
 	return null;
@@ -145,7 +145,9 @@ export async function fetchChannelMessageRange(
 		}
 
 		if (reachedEnd || batch.size < 100) break;
-		cursor = sorted[sorted.length - 1]!.id;
+		const lastInBatch = sorted[sorted.length - 1];
+		if (!lastInBatch) break;
+		cursor = lastInBatch.id;
 	}
 
 	if (!seen.has(endMsg.id)) {
@@ -182,10 +184,7 @@ export function decodeWaveform(
 		if (buf.length === 0) return undefined;
 		const out: number[] = [];
 		for (let i = 0; i < bars; i++) {
-			const idx = Math.min(
-				buf.length - 1,
-				Math.floor((i / bars) * buf.length),
-			);
+			const idx = Math.min(buf.length - 1, Math.floor((i / bars) * buf.length));
 			out.push(Math.max(0.08, (buf[idx] ?? 0) / 255));
 		}
 		return out;
@@ -268,7 +267,8 @@ export function tokenizeDiscordContent(
 		] = match;
 
 		if (userId) {
-			const name = resolvers.resolveUser?.(userId) ?? `user-${userId.slice(-4)}`;
+			const name =
+				resolvers.resolveUser?.(userId) ?? `user-${userId.slice(-4)}`;
 			const label = `@${name}`;
 			tokens.push({ type: "mention", text: label });
 			cleanParts.push(label);
@@ -342,7 +342,14 @@ export function countWordsForTiming(
 export function classifyAttachment(
 	attachment: Pick<
 		Attachment,
-		"url" | "name" | "contentType" | "size" | "width" | "height" | "duration" | "waveform"
+		| "url"
+		| "name"
+		| "contentType"
+		| "size"
+		| "width"
+		| "height"
+		| "duration"
+		| "waveform"
 	>,
 	isVoiceMessage: boolean,
 ): Omit<CapturedMedia, "archiveName"> {
@@ -352,7 +359,10 @@ export function classifyAttachment(
 	).toLowerCase();
 
 	let kind: MediaKind = "file";
-	if (isVoiceMessage || (attachment.waveform && (ct.startsWith("audio/") || AUDIO_EXTS.has(ext)))) {
+	if (
+		isVoiceMessage ||
+		(attachment.waveform && (ct.startsWith("audio/") || AUDIO_EXTS.has(ext)))
+	) {
 		kind = "voice";
 	} else if (ct.startsWith("audio/") || AUDIO_EXTS.has(ext)) {
 		kind = "audio";
@@ -499,12 +509,14 @@ export function computeSlidePlanDurations(
 	const subSlideDurations: number[] = [];
 	// If the message has both static images and playable videos/voice, show the
 	// static images slide first so no image is missed before playing the clips.
-	if (staticVisuals.length > 0 && playable.some((p) => p.kind === "video" || p.kind === "gif")) {
+	if (
+		staticVisuals.length > 0 &&
+		playable.some((p) => p.kind === "video" || p.kind === "gif")
+	) {
 		subSlideDurations.push(Math.max(minSlideSeconds, visualFloor));
 	}
 
-	for (let i = 0; i < playable.length; i++) {
-		const item = playable[i]!;
+	for (const item of playable) {
 		const mediaDur = item.durationSec ?? minSlideSeconds;
 		// First playable slide also satisfies the message's word reading duration
 		// (e.g. a short looping GIF on an 8-word message stays up for 8s).
@@ -573,8 +585,7 @@ function extractMessageMedia(message: Message): {
 
 	for (const sticker of message.stickers.values()) {
 		if (sticker.format === StickerFormatType.Lottie) continue;
-		const ext =
-			sticker.format === StickerFormatType.GIF ? ".gif" : ".png";
+		const ext = sticker.format === StickerFormatType.GIF ? ".gif" : ".png";
 		pushUnique({
 			kind: sticker.format === StickerFormatType.GIF ? "gif" : "sticker",
 			url: sticker.url,
@@ -703,9 +714,7 @@ export async function captureMessages(
 	]);
 
 	const probe = opts.probe ?? probeMediaFile;
-	const messageById = new Map<string, Message>(
-		messages.map((m) => [m.id, m]),
-	);
+	const messageById = new Map<string, Message>(messages.map((m) => [m.id, m]));
 
 	// Cache avatars and custom emojis across messages so a 50-message conversation
 	// between 3 people only fetches 3 avatars instead of 50.
@@ -733,8 +742,7 @@ export async function captureMessages(
 	const captured: CapturedMessage[] = [];
 	let timelineOffsetSec = 0;
 
-	for (let idx = 0; idx < messages.length; idx++) {
-		const msg = messages[idx]!;
+	for (const [idx, msg] of messages.entries()) {
 		const index = idx + 1;
 		const author = getAuthorDisplay(msg);
 
@@ -792,7 +800,7 @@ export async function captureMessages(
 					(refMsg.attachments.size > 0
 						? "Click to see attachment"
 						: refMsg.embeds.length > 0
-							? refMsg.embeds[0]?.title ?? "Embed"
+							? (refMsg.embeds[0]?.title ?? "Embed")
 							: "Original message");
 				replyTo = {
 					messageId: refMsg.id,
@@ -825,8 +833,7 @@ export async function captureMessages(
 
 		// Download media and probe durations/streams for video & audio items.
 		const finalizedMedia: CapturedMedia[] = [];
-		for (let mIdx = 0; mIdx < rawMedia.length; mIdx++) {
-			const item = rawMedia[mIdx]!;
+		for (const [mIdx, item] of rawMedia.entries()) {
 			const tempName = `dl_${index}_${mIdx + 1}${extname(item.originalName) || ".bin"}`;
 			const tempPath = join(mediaDir, tempName);
 			const downloaded = await downloadToFile(item.url, tempPath);

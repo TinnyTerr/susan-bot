@@ -59,9 +59,7 @@ export async function probeMediaFile(
 		const audioStream = streams.find((s) => s.codec_type === "audio");
 
 		const rawDuration =
-			parsed.format?.duration ??
-			videoStream?.duration ??
-			audioStream?.duration;
+			parsed.format?.duration ?? videoStream?.duration ?? audioStream?.duration;
 		const parsedDuration = rawDuration ? Number.parseFloat(rawDuration) : NaN;
 		const durationSec =
 			Number.isFinite(parsedDuration) && parsedDuration > 0
