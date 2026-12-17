@@ -21,6 +21,11 @@ Four main commands:
 
 - **`/play`, `/skip`, `/stop`, `/queue`**: voice playback (separate from the `/music` Deezer lookup). `/play` takes YouTube/Spotify/Apple Music links (tracks, albums, playlists), any other URL yt-dlp understands, or search words. `MusicManager` (`managers/MusicManager.ts`) holds one `GuildQueue` per guild (voice connection, `AudioPlayer`, queue, loop mode, idle-leave timer). Resolution is in `services/music/`: `resolve.ts` routes input; `spotify.ts` (client-credentials API, else embed-page scrape) and `apple.ts` (MusicKit JWT API, else iTunes lookup for songs/albums and JSON-LD scrape for playlists) turn links into metadata-only tracks carrying a `search` query; `ytdlp.ts` resolves YouTube/search. At play time each track is streamed via `yt-dlp -o -` (`bestaudio[acodec=opus]`) into `demuxProbe`, so no ffmpeg is needed as long as the source is WebM/Opus. Needs the `GuildVoiceStates` intent and yt-dlp on the host. Commands now receive the `ManagerRegistry` as a second `execute` argument.
 
+- **`/video`**: takes two message IDs (or Discord message links, in either chronological order) and captures every message, attachment, embed, sticker, video, GIF, and voice message between them (`services/video/messages.ts`, verifying the caller has `ViewChannel` + `ReadMessageHistory` on the target channel). Supports three `mode` options:
+  - `video` (default): renders one 1280×720 Discord-styled dark-mode slide per message via `@napi-rs/canvas` (`services/video/renderSlide.ts` — avatar, role-colored display name, `APP` badge, timestamp, reply preview, mention/code pills, custom server emojis, embeds, image grids, voice-message waveform cards) and encodes/concatenates MPEG-TS segments into an `.mp4` with `ffmpeg` (`services/video/ffmpeg.ts`). Pacing defaults to `VIDEO_SECONDS_PER_WORD` (1s/word, min `VIDEO_MIN_SLIDE_SECONDS` = 2s); slides are silent except video attachments and voice/audio messages, which play for their full duration with original audio. Falls back to `archive` automatically if `ffmpeg` isn't installed.
+  - `archive`: builds a `.zip` (`services/video/archive.ts`, pure Bun/zlib ZIP writer) containing every downloaded image, GIF, video, and voice message named and timed chronologically (`media/<index>_<timestamp>_<author>_<kind>_<duration>_<name>.<ext>`), plus `transcript.txt`, `manifest.json`, and an offline Discord-themed `index.html` viewer.
+  - `both`: attaches both the `.mp4` and `.zip`. Oversized outputs upload via `uploadToFiles()` when `CAT_FILES_API_KEY` is configured. Requires **Message Content Intent** enabled in the Discord Developer Portal so REST `messages.fetch` returns message text and attachments.
+
 Tone: bot messages are plain text — no decorative emojis. RSVP emoji are opt-in via `RSVP_EMOJI_*` env vars (blank by default).
 
 ## Development Commands
@@ -137,6 +142,7 @@ All knobs in `.env` (see `.env.example`):
 - **Quiplash**: default category, random draw limits, manager roles, repeat-avoidance cooldown
 - **Media**: `TMDB_API_KEY` (only `/movie` needs it)
 - **Music playback**: `YTDLP_PATH`, `YTDLP_COOKIES_FILE`, `SPOTIFY_CLIENT_ID/SECRET`, `APPLE_MUSIC_TEAM_ID/KEY_ID/PRIVATE_KEY_PATH` (all optional), `MUSIC_MAX_QUEUE`, `MUSIC_MAX_PLAYLIST_IMPORT`, `MUSIC_IDLE_LEAVE_SECONDS`
+- **Message video / archive**: `FFMPEG_PATH`, `FFPROBE_PATH`, `VIDEO_MAX_MESSAGES`, `VIDEO_SECONDS_PER_WORD`, `VIDEO_MIN_SLIDE_SECONDS`, `VIDEO_MAX_UPLOAD_BYTES`
 - **Cats**: `CAT_MEDIA_DIR`, `CAT_DEFAULT_NAME`, `CAT_MAX_UPLOAD_BYTES`
 - **Upload site**: `WEB_PORT`, `WEB_HOST`, `WEB_PUBLIC_URL`, `DISCORD_CLIENT_SECRET`, `WEB_SESSION_HOURS`, `CAT_FILES_BASE`, `CAT_FILES_API_KEY`, `CAT_FILES_DIRECTORY_ID`, `CAT_REVIEW_CHANNEL_ID`, `CAT_MANAGER_ROLE_IDS`, `CAT_MAX_PENDING_PER_USER`
 - **Auto-update**: `UPDATE_MANAGER_ROLE_IDS`, `AUTO_UPDATE_ENABLED`, `AUTO_UPDATE_POLL_INTERVAL_MS`, `AUTO_UPDATE_INSTALL_DEPS`
