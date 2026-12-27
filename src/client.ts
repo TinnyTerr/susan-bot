@@ -8,6 +8,7 @@ import { InteractionManager } from "./managers/InteractionManager";
 import { LogManager } from "./managers/LogManager";
 import { MusicManager } from "./managers/MusicManager";
 import { UpdateManager } from "./managers/UpdateManager";
+import { VcTrackerManager } from "./managers/VcTrackerManager";
 
 // This process is a single shard, spawned and supervised by the shard
 // manager (src/index.ts). SHARD_ID/SHARD_COUNT are set by the manager even
@@ -33,6 +34,7 @@ export class Bot {
 		registry.register(new EventManager(client, registry));
 		registry.register(new CleanupManager(client, registry));
 		registry.register(new MusicManager(client, registry));
+		registry.register(new VcTrackerManager(client, registry));
 		registry.register(new UpdateManager(client, registry));
 
 		await registry.initAll();

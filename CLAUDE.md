@@ -143,6 +143,7 @@ All knobs in `.env` (see `.env.example`):
 - **Media**: `TMDB_API_KEY` (only `/movie` needs it)
 - **Music playback**: `YTDLP_PATH`, `YTDLP_COOKIES_FILE`, `SPOTIFY_CLIENT_ID/SECRET`, `APPLE_MUSIC_TEAM_ID/KEY_ID/PRIVATE_KEY_PATH` (all optional), `MUSIC_MAX_QUEUE`, `MUSIC_MAX_PLAYLIST_IMPORT`, `MUSIC_IDLE_LEAVE_SECONDS`
 - **Message video / archive**: `FFMPEG_PATH`, `FFPROBE_PATH`, `VIDEO_MAX_MESSAGES`, `VIDEO_SECONDS_PER_WORD`, `VIDEO_MIN_SLIDE_SECONDS`, `VIDEO_MAX_UPLOAD_BYTES`
+- **VC Tracker (`/vc`) & MongoDB**: `MONGODB_URI` (defaults to `mongodb://100.100.1.3:27017`), `MONGODB_DB` (defaults to `susan_bot`), `VC_TRACK_BOTS`, `VC_LEADERBOARD_LIMIT`
 - **Cats**: `CAT_MEDIA_DIR`, `CAT_DEFAULT_NAME`, `CAT_MAX_UPLOAD_BYTES`
 - **Upload site**: `WEB_PORT`, `WEB_HOST`, `WEB_PUBLIC_URL`, `DISCORD_CLIENT_SECRET`, `WEB_SESSION_HOURS`, `CAT_FILES_BASE`, `CAT_FILES_API_KEY`, `CAT_FILES_DIRECTORY_ID`, `CAT_REVIEW_CHANNEL_ID`, `CAT_MANAGER_ROLE_IDS`, `CAT_MAX_PENDING_PER_USER`
 - **Auto-update**: `UPDATE_MANAGER_ROLE_IDS`, `AUTO_UPDATE_ENABLED`, `AUTO_UPDATE_POLL_INTERVAL_MS`, `AUTO_UPDATE_INSTALL_DEPS`
@@ -177,3 +178,8 @@ db.query<RsvpRow, [number]>("SELECT * FROM rsvps WHERE eventId = ?").all(
 - **cat_uploaders**: userId, status (allowed/denied; no row = review), setBy, updatedAt
 
 All timestamps are milliseconds since epoch. Foreign keys are not enforced (bun:sqlite doesn't enable them by default).
+
+### MongoDB Collections (`src/mongo.ts`, `src/services/vcStore.ts`)
+
+- **vc_sessions**: `guildId`, `userId`, `channelId`, `joinedAt`, `leftAt` (nullable) — tracks each voice channel join/leave/switch; reconciled on startup by `VcTrackerManager`
+- **vc_activities**: `sessionId`, `guildId`, `userId`, `channelId`, `kind` (`stream` | `video` | `mute` | `deaf`), `startedAt`, `endedAt` (nullable) — tracks stream/camera/mute/deaf intervals within sessions; `/vc` (`stats`, `with`, `leaderboard`, `history`, `now`) derives pairwise co-presence, solo vs social time, and activity totals from these collections

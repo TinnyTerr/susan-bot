@@ -179,6 +179,16 @@ export const config = {
 		minSlideSeconds: float("VIDEO_MIN_SLIDE_SECONDS", 2),
 		maxUploadBytes: int("VIDEO_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
 	},
+
+	vc: {
+		trackBots: bool("VC_TRACK_BOTS", false),
+		leaderboardLimit: int("VC_LEADERBOARD_LIMIT", 10),
+	},
+
+	mongo: {
+		uri: optional("MONGODB_URI", "mongodb://100.100.1.3:27017"),
+		dbName: optional("MONGODB_DB", "susan_bot"),
+	},
 };
 
 export type Config = typeof config;
